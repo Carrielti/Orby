@@ -1,50 +1,96 @@
-# Welcome to your Expo app 👋
+# 📱 Orby
 
-This is an [Expo](https://expo.dev) project created with [`create-expo-app`](https://www.npmjs.com/package/create-expo-app).
+Aplicativo mobile desenvolvido com React Native e Expo focado em produtividade pessoal, organização de rotina e controle financeiro.
 
-## Get started
+---
 
-1. Install dependencies
+## 📌 Sobre o Projeto
 
-   ```bash
-   npm install
-   ```
+O Orby foi criado com o objetivo de centralizar atividades do dia a dia, hábitos, metas e finanças em um único aplicativo moderno e intuitivo.
 
-2. Start the app
+O projeto foi desenvolvido utilizando React Native com Expo Router, priorizando experiência do usuário, organização visual e funcionalidades úteis para produtividade pessoal.
 
-   ```bash
-   npx expo start
-   ```
+---
 
-In the output, you'll find options to open the app in a
+## 🚀 Tecnologias Utilizadas
 
-- [development build](https://docs.expo.dev/develop/development-builds/introduction/)
-- [Android emulator](https://docs.expo.dev/workflow/android-studio-emulator/)
-- [iOS simulator](https://docs.expo.dev/workflow/ios-simulator/)
-- [Expo Go](https://expo.dev/go), a limited sandbox for trying out app development with Expo
+- React Native
+- Expo
+- Expo Router
+- TypeScript
+- AsyncStorage
+- Expo Notifications
+- JavaScript
+- CSS-in-JS
 
-You can start developing by editing the files inside the **app** directory. This project uses [file-based routing](https://docs.expo.dev/router/introduction).
+---
 
-## Get a fresh project
+## ✨ Funcionalidades
 
-When you're ready, run:
+### 📋 Organização de Atividades
+- Cadastro de atividades
+- Edição de tarefas
+- Exclusão de tarefas
+- Agendamento com data e horário
+- Sistema de lembretes e notificações
 
-```bash
-npm run reset-project
-```
+### 🔔 Notificações
+- Notificações locais
+- Alertas personalizados
+- Cancelamento automático ao excluir atividades
 
-This command will move the starter code to the **app-example** directory and create a blank **app** directory where you can start developing.
+### 💰 Controle Financeiro
+- Cadastro de receitas
+- Cadastro de despesas
+- Histórico financeiro
+- Cálculo automático de saldo
+- Categorias financeiras
+- Gráficos financeiros
 
-## Learn more
+### 📈 Investimentos
+- Simulação de investimentos
+- Juros compostos
+- Investimentos em CDI
+- Conversão de moedas
 
-To learn more about developing your project with Expo, look at the following resources:
+### 🎯 Hábitos e Metas
+- Controle de hábitos
+- Registro diário
+- Sistema de progresso
 
-- [Expo documentation](https://docs.expo.dev/): Learn fundamentals, or go into advanced topics with our [guides](https://docs.expo.dev/guides).
-- [Learn Expo tutorial](https://docs.expo.dev/tutorial/introduction/): Follow a step-by-step tutorial where you'll create a project that runs on Android, iOS, and the web.
+### 🧮 Ferramentas Extras
+- Calculadora integrada
+- Histórico de cálculos
+- Integração com finanças
 
-## Join the community
+### 👤 Perfil
+- Gerenciamento de perfil
+- Reset de dados
 
-Join our community of developers creating universal apps.
+---
 
-- [Expo on GitHub](https://github.com/expo/expo): View our open source platform and contribute.
-- [Discord community](https://chat.expo.dev): Chat with Expo users and ask questions.
+## 🎨 Interface
+
+O aplicativo utiliza uma interface moderna em tema escuro com foco em:
+- usabilidade
+- organização visual
+- experiência mobile
+- acessibilidade
+- produtividade
+
+---
+
+## 📁 Estrutura do Projeto
+
+```txt
+Orby/
+├── app/
+├── assets/
+├── components/
+├── constants/
+├── hooks/
+├── scripts/
+├── package.json
+├── app.json
+├── eas.json
+└── tsconfig.json
