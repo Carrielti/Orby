@@ -14,7 +14,7 @@
     "android": {
       "adaptiveIcon": {
         "backgroundColor": "#0F172A",
-        "foregroundImage": "./assets/images/icon_orby.png",
+        "foregroundImage": "./assets/images/icon_orby.png"
       },
       "edgeToEdgeEnabled": true,
       "predictiveBackGestureEnabled": false,
