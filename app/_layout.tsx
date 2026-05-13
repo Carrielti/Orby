@@ -57,7 +57,17 @@ export default function Layout() {
         options={{
           title: "Atividades",
           tabBarIcon: ({ color }) => (
-            <Text style={{ color, fontSize: 22 }}>📚</Text>
+            <Text style={{ color, fontSize: 22 }}>📌</Text>
+          ),
+        }}
+      />
+
+      <Tabs.Screen
+        name="calendario"
+        options={{
+          title: "Calendário",
+          tabBarIcon: ({ color }) => (
+            <Text style={{ color, fontSize: 22 }}>📅</Text>
           ),
         }}
       />
@@ -68,16 +78,6 @@ export default function Layout() {
           title: "Finanças",
           tabBarIcon: ({ color }) => (
             <Text style={{ color, fontSize: 22 }}>💰</Text>
-          ),
-        }}
-      />
-
-      <Tabs.Screen
-        name="habitos"
-        options={{
-          title: "Hábitos",
-          tabBarIcon: ({ color }) => (
-            <Text style={{ color, fontSize: 22 }}>🎯</Text>
           ),
         }}
       />
@@ -99,6 +99,13 @@ export default function Layout() {
           tabBarIcon: ({ color }) => (
             <Text style={{ color, fontSize: 22 }}>⚙️</Text>
           ),
+        }}
+      />
+
+      <Tabs.Screen
+        name="habitos"
+        options={{
+          href: null as any,
         }}
       />
 

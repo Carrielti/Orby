@@ -20,13 +20,23 @@ type Atividade = {
   concluida: boolean;
 };
 
+type StatusReceita = "realizada" | "parcial";
+type TipoTransacao = "entrada" | "gasto" | "receita_parcial";
+
 type Transacao = {
   id: string;
-  tipo: "entrada" | "gasto";
+  tipo: TipoTransacao;
   descricao: string;
   categoria: string;
   valor: number;
   data: string;
+  origem?:
+    | "manual"
+    | "calculadora"
+    | "rendimento_diario"
+    | "resgate_investimento"
+    | "investimento";
+  status?: StatusReceita;
 };
 
 type Habito = {
@@ -54,6 +64,11 @@ type Investimento = {
   ativo: boolean;
 };
 
+const ATIVIDADES_KEY = "@orby:atividades";
+const FINANCAS_KEY = "@orby:financas";
+const HABITOS_KEY = "@orby:habitos";
+const INVESTIMENTOS_KEY = "@orby:investimentos";
+
 export default function Home() {
   const [atividades, setAtividades] = useState<Atividade[]>([]);
   const [transacoes, setTransacoes] = useState<Transacao[]>([]);
@@ -62,23 +77,28 @@ export default function Home() {
 
   async function carregarDados() {
     try {
-      const dadosAtividades = await AsyncStorage.getItem("@orby:atividades");
-      const dadosFinancas = await AsyncStorage.getItem("@orby:financas");
-      const dadosHabitos = await AsyncStorage.getItem("@orby:habitos");
-      const dadosInvestimentos = await AsyncStorage.getItem(
-        "@orby:investimentos"
-      );
+      const dadosAtividades = await AsyncStorage.getItem(ATIVIDADES_KEY);
+      const dadosFinancas = await AsyncStorage.getItem(FINANCAS_KEY);
+      const dadosHabitos = await AsyncStorage.getItem(HABITOS_KEY);
+      const dadosInvestimentos = await AsyncStorage.getItem(INVESTIMENTOS_KEY);
 
-      setAtividades(dadosAtividades ? JSON.parse(dadosAtividades) : []);
-      setTransacoes(dadosFinancas ? JSON.parse(dadosFinancas) : []);
-      setHabitos(dadosHabitos ? JSON.parse(dadosHabitos) : []);
+      const listaAtividades = dadosAtividades
+        ? JSON.parse(dadosAtividades)
+        : [];
+
+      const listaFinancas = dadosFinancas ? JSON.parse(dadosFinancas) : [];
+
+      const listaHabitos = dadosHabitos ? JSON.parse(dadosHabitos) : [];
 
       const listaInvestimentos = dadosInvestimentos
         ? JSON.parse(dadosInvestimentos)
         : [];
 
+      setAtividades(Array.isArray(listaAtividades) ? listaAtividades : []);
+      setTransacoes(Array.isArray(listaFinancas) ? listaFinancas : []);
+      setHabitos(Array.isArray(listaHabitos) ? listaHabitos : []);
       setInvestimentos(
-        Array.isArray(listaInvestimentos) ? listaInvestimentos : []
+        Array.isArray(listaInvestimentos) ? listaInvestimentos : [],
       );
     } catch (error) {
       console.log("Erro ao carregar dados:", error);
@@ -88,7 +108,7 @@ export default function Home() {
   useFocusEffect(
     useCallback(() => {
       carregarDados();
-    }, [])
+    }, []),
   );
 
   function obterDataHoje() {
@@ -111,6 +131,20 @@ export default function Home() {
 
   function removerHorario(data: Date) {
     return new Date(data.getFullYear(), data.getMonth(), data.getDate());
+  }
+
+  function transacaoEhReceitaParcial(item: Transacao) {
+    return item.tipo === "receita_parcial" || item.status === "parcial";
+  }
+
+  function transacaoEhDoMesAtual(item: Transacao) {
+    const dataTransacao = criarDataLocal(item.data);
+    const hojeAtual = new Date();
+
+    return (
+      dataTransacao.getMonth() === hojeAtual.getMonth() &&
+      dataTransacao.getFullYear() === hojeAtual.getFullYear()
+    );
   }
 
   function calcularDiasCorridos(dataInicial: string) {
@@ -162,7 +196,7 @@ export default function Home() {
   function converterParaReal(
     valor: number,
     moedaAtual: MoedaInvestimento,
-    cotacao: number
+    cotacao: number,
   ) {
     if (moedaAtual === "USD") {
       return valor * cotacao;
@@ -174,13 +208,13 @@ export default function Home() {
   function calcularRendimentoInvestimento(item: Investimento) {
     const diasPassados = calcularDiasPassados(
       item.ultimaAtualizacao,
-      item.tipoRendimento
+      item.tipoRendimento,
     );
 
     const valorAtualEmReal = converterParaReal(
       item.valorAtual,
       item.moeda,
-      item.cotacaoDolar || 0
+      item.cotacaoDolar || 0,
     );
 
     if (diasPassados <= 0 || !item.ativo) {
@@ -209,13 +243,13 @@ export default function Home() {
     const rendimentoEmReal = converterParaReal(
       rendimentoOriginal,
       item.moeda,
-      item.cotacaoDolar || 0
+      item.cotacaoDolar || 0,
     );
 
     const valorProjetadoEmReal = converterParaReal(
       valorFinalOriginal,
       item.moeda,
-      item.cotacaoDolar || 0
+      item.cotacaoDolar || 0,
     );
 
     return {
@@ -252,20 +286,28 @@ export default function Home() {
     );
   }).length;
 
-  const entradas = transacoes
-    .filter((item) => item.tipo === "entrada")
+  const transacoesDoMesAtual = transacoes.filter(transacaoEhDoMesAtual);
+
+  const entradasReais = transacoesDoMesAtual
+    .filter(
+      (item) => item.tipo === "entrada" && !transacaoEhReceitaParcial(item),
+    )
     .reduce((total, item) => total + item.valor, 0);
 
-  const gastos = transacoes
+  const receitasParciais = transacoesDoMesAtual
+    .filter((item) => transacaoEhReceitaParcial(item))
+    .reduce((total, item) => total + item.valor, 0);
+
+  const gastos = transacoesDoMesAtual
     .filter((item) => item.tipo === "gasto")
     .reduce((total, item) => total + item.valor, 0);
 
-  const saldo = entradas - gastos;
+  const saldoDisponivel = entradasReais - gastos;
 
   const totalHabitos = habitos.length;
 
   const habitosFeitosHoje = habitos.filter(
-    (item) => item.ultimoDiaFeito === obterDataHoje()
+    (item) => item.ultimoDiaFeito === obterDataHoje(),
   ).length;
 
   const maiorSequencia =
@@ -287,7 +329,7 @@ export default function Home() {
     .filter((item) => !item.concluida)
     .sort(
       (a, b) =>
-        criarDataLocal(a.data).getTime() - criarDataLocal(b.data).getTime()
+        criarDataLocal(a.data).getTime() - criarDataLocal(b.data).getTime(),
     )
     .slice(0, 3);
 
@@ -296,10 +338,13 @@ export default function Home() {
     return total + resumo.valorAtualEmReal;
   }, 0);
 
-  const rendimentoPendenteInvestimentos = investimentos.reduce((total, item) => {
-    const resumo = calcularRendimentoInvestimento(item);
-    return total + resumo.rendimentoEmReal;
-  }, 0);
+  const rendimentoPendenteInvestimentos = investimentos.reduce(
+    (total, item) => {
+      const resumo = calcularRendimentoInvestimento(item);
+      return total + resumo.rendimentoEmReal;
+    },
+    0,
+  );
 
   const totalProjetadoInvestimentos =
     totalCarteiraInvestimentos + rendimentoPendenteInvestimentos;
@@ -356,21 +401,37 @@ export default function Home() {
       </Text>
 
       <View style={styles.balanceCard}>
-        <Text style={styles.balanceLabel}>Saldo atual</Text>
+        <Text style={styles.balanceLabel}>Saldo disponível do mês</Text>
 
         <Text
           style={[
             styles.balanceValue,
-            saldo < 0 && styles.balanceValueNegative,
+            saldoDisponivel < 0 && styles.balanceValueNegative,
           ]}
         >
-          {formatarMoeda(saldo)}
+          {formatarMoeda(saldoDisponivel)}
+        </Text>
+
+        <Text style={styles.balanceHint}>
+          Receitas parciais de investimentos não entram no saldo até serem
+          resgatadas.
         </Text>
 
         <View style={styles.balanceDetails}>
           <View style={styles.balanceItem}>
-            <Text style={styles.balanceItemLabel}>Entradas</Text>
-            <Text style={styles.incomeValue}>{formatarMoeda(entradas)}</Text>
+            <Text style={styles.balanceItemLabel}>Entradas reais</Text>
+            <Text style={styles.incomeValue}>
+              {formatarMoeda(entradasReais)}
+            </Text>
+          </View>
+
+          <View style={styles.balanceDivider} />
+
+          <View style={styles.balanceItem}>
+            <Text style={styles.balanceItemLabel}>Receitas parciais</Text>
+            <Text style={styles.partialValue}>
+              {formatarMoeda(receitasParciais)}
+            </Text>
           </View>
 
           <View style={styles.balanceDivider} />
@@ -428,9 +489,7 @@ export default function Home() {
 
         <Link href="/investimentos" asChild>
           <TouchableOpacity style={styles.investmentsButton}>
-            <Text style={styles.investmentsButtonText}>
-              Ver investimentos
-            </Text>
+            <Text style={styles.investmentsButtonText}>Ver investimentos</Text>
           </TouchableOpacity>
         </Link>
       </View>
@@ -514,7 +573,9 @@ export default function Home() {
         </View>
 
         <View style={styles.progressBar}>
-          <View style={[styles.habitsProgressFill, { width: larguraHabitos }]} />
+          <View
+            style={[styles.habitsProgressFill, { width: larguraHabitos }]}
+          />
         </View>
 
         <Text style={styles.progressText}>
@@ -572,15 +633,32 @@ export default function Home() {
         </TouchableOpacity>
       </Link>
 
-      <Link href="/nova-atividade" asChild>
+      <Link href="/calculadora" asChild>
         <TouchableOpacity style={styles.menuCard}>
           <View style={styles.menuIconBox}>
-            <Text style={styles.menuIcon}>➕</Text>
+            <Text style={styles.menuIcon}>🧮</Text>
           </View>
 
           <View style={styles.menuInfo}>
-            <Text style={styles.menuTitle}>Nova atividade</Text>
-            <Text style={styles.menuText}>Cadastrar uma nova tarefa</Text>
+            <Text style={styles.menuTitle}>Calculadora</Text>
+            <Text style={styles.menuText}>Faça contas rápidas no Orby</Text>
+          </View>
+
+          <Text style={styles.arrow}>›</Text>
+        </TouchableOpacity>
+      </Link>
+
+      <Link href="/calendario" asChild>
+        <TouchableOpacity style={styles.menuCard}>
+          <View style={styles.menuIconBox}>
+            <Text style={styles.menuIcon}>📅</Text>
+          </View>
+
+          <View style={styles.menuInfo}>
+            <Text style={styles.menuTitle}>Calendário</Text>
+            <Text style={styles.menuText}>
+              Ver tarefas organizadas por data
+            </Text>
           </View>
 
           <Text style={styles.arrow}>›</Text>
@@ -595,7 +673,9 @@ export default function Home() {
 
           <View style={styles.menuInfo}>
             <Text style={styles.menuTitle}>Finanças</Text>
-            <Text style={styles.menuText}>Controlar gastos e entradas</Text>
+            <Text style={styles.menuText}>
+              Controlar entradas, gastos e receitas parciais
+            </Text>
           </View>
 
           <Text style={styles.arrow}>›</Text>
@@ -613,21 +693,6 @@ export default function Home() {
             <Text style={styles.menuText}>
               Acompanhar carteira e rendimentos
             </Text>
-          </View>
-
-          <Text style={styles.arrow}>›</Text>
-        </TouchableOpacity>
-      </Link>
-
-      <Link href="/calculadora" asChild>
-        <TouchableOpacity style={styles.menuCard}>
-          <View style={styles.menuIconBox}>
-            <Text style={styles.menuIcon}>🧮</Text>
-          </View>
-
-          <View style={styles.menuInfo}>
-            <Text style={styles.menuTitle}>Calculadora</Text>
-            <Text style={styles.menuText}>Faça contas rápidas no Orby</Text>
           </View>
 
           <Text style={styles.arrow}>›</Text>
@@ -721,6 +786,13 @@ const styles = StyleSheet.create({
     color: "#EF4444",
   },
 
+  balanceHint: {
+    color: "#94A3B8",
+    fontSize: 12,
+    lineHeight: 18,
+    marginTop: 8,
+  },
+
   balanceDetails: {
     marginTop: 22,
     flexDirection: "row",
@@ -735,26 +807,32 @@ const styles = StyleSheet.create({
 
   balanceItemLabel: {
     color: "#94A3B8",
-    fontSize: 13,
+    fontSize: 12,
     marginBottom: 6,
   },
 
   incomeValue: {
     color: "#22C55E",
     fontWeight: "bold",
-    fontSize: 15,
+    fontSize: 14,
+  },
+
+  partialValue: {
+    color: "#FBBF24",
+    fontWeight: "bold",
+    fontSize: 14,
   },
 
   expenseValue: {
     color: "#EF4444",
     fontWeight: "bold",
-    fontSize: 15,
+    fontSize: 14,
   },
 
   balanceDivider: {
     width: 1,
     backgroundColor: "#334155",
-    marginHorizontal: 14,
+    marginHorizontal: 10,
   },
 
   investmentsCard: {

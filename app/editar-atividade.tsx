@@ -19,24 +19,38 @@ type OpcaoLembrete = {
   minutos: number;
 };
 
+type TipoRepeticao = "nenhuma" | "semanal";
+
+type DiaSemana = {
+  label: string;
+  valor: number;
+};
+
 type Atividade = {
   id: string;
   titulo: string;
   categoria: string;
   data: string;
 
-  // Campos antigos
   lembrete: string;
   minutosAntes: number;
 
-  // Campos novos
   lembretes?: OpcaoLembrete[];
   notificationIds?: string[];
 
   concluida: boolean;
+
+  repeticao?: TipoRepeticao;
+  diasSemana?: number[];
+  diaSemana?: number | null;
+  horarioLimite?: string;
+  atividadeRecorrente?: boolean;
+  atividadeOrigemId?: string;
 };
 
 type ToastType = "success" | "error" | "info" | "expense";
+
+const ATIVIDADES_KEY = "@orby:atividades";
 
 export default function EditarAtividade() {
   const router = useRouter();
@@ -54,6 +68,11 @@ export default function EditarAtividade() {
     null
   );
 
+  const [repeticao, setRepeticao] = useState<TipoRepeticao>("nenhuma");
+  const [diasSemanaSelecionados, setDiasSemanaSelecionados] = useState<
+    number[]
+  >([new Date().getDay()]);
+
   const [toastVisible, setToastVisible] = useState(false);
   const [toastMessage, setToastMessage] = useState("");
   const [toastType, setToastType] = useState<ToastType>("info");
@@ -70,6 +89,16 @@ export default function EditarAtividade() {
     { label: "2 dias", minutos: 2880 },
   ];
 
+  const diasSemana: DiaSemana[] = [
+    { label: "Dom", valor: 0 },
+    { label: "Seg", valor: 1 },
+    { label: "Ter", valor: 2 },
+    { label: "Qua", valor: 3 },
+    { label: "Qui", valor: 4 },
+    { label: "Sex", valor: 5 },
+    { label: "Sáb", valor: 6 },
+  ];
+
   const [lembretesSelecionados, setLembretesSelecionados] = useState<
     OpcaoLembrete[]
   >([opcoesLembrete[0]]);
@@ -84,9 +113,48 @@ export default function EditarAtividade() {
     carregarAtividade();
   }, []);
 
+  function criarDataLocal(dataISO: string) {
+    if (dataISO.includes("T")) {
+      return new Date(dataISO);
+    }
+
+    const [ano, mes, dia] = dataISO.split("-").map(Number);
+    return new Date(ano, mes - 1, dia);
+  }
+
+  function obterHorarioFormatado(dataAtual: Date) {
+    return dataAtual.toLocaleTimeString("pt-BR", {
+      hour: "2-digit",
+      minute: "2-digit",
+    });
+  }
+
+  function obterNomeDiaSemana(valor: number) {
+    const dia = diasSemana.find((item) => item.valor === valor);
+    return dia ? dia.label : "Dia";
+  }
+
+  function obterDiasSemanaDaAtividade(item: Atividade) {
+    if (item.diasSemana && item.diasSemana.length > 0) {
+      return item.diasSemana;
+    }
+
+    if (typeof item.diaSemana === "number") {
+      return [item.diaSemana];
+    }
+
+    return [criarDataLocal(item.data).getDay()];
+  }
+
+  function diasSelecionadosTexto() {
+    return diasSemanaSelecionados
+      .map((dia) => obterNomeDiaSemana(dia))
+      .join(", ");
+  }
+
   async function carregarAtividade() {
     try {
-      const dados = await AsyncStorage.getItem("@orby:atividades");
+      const dados = await AsyncStorage.getItem(ATIVIDADES_KEY);
       const lista: Atividade[] = dados ? JSON.parse(dados) : [];
 
       const atividadeEncontrada = lista.find((item) => item.id === id);
@@ -103,10 +171,21 @@ export default function EditarAtividade() {
 
       setAtividadeOriginal(atividadeEncontrada);
 
+      const dataAtividade = criarDataLocal(atividadeEncontrada.data);
+
       setTitulo(atividadeEncontrada.titulo);
       setCategoria(atividadeEncontrada.categoria);
-      setData(new Date(atividadeEncontrada.data));
+      setData(dataAtividade);
       setConcluida(atividadeEncontrada.concluida);
+
+      const repeticaoAtual =
+        atividadeEncontrada.atividadeRecorrente &&
+        atividadeEncontrada.repeticao === "semanal"
+          ? "semanal"
+          : "nenhuma";
+
+      setRepeticao(repeticaoAtual);
+      setDiasSemanaSelecionados(obterDiasSemanaDaAtividade(atividadeEncontrada));
 
       if (
         atividadeEncontrada.lembretes &&
@@ -161,6 +240,33 @@ export default function EditarAtividade() {
     return lembretesSelecionados.some((item) => item.minutos === opcao.minutos);
   }
 
+  function alternarDiaSemana(dia: number) {
+    const jaSelecionado = diasSemanaSelecionados.includes(dia);
+
+    if (jaSelecionado) {
+      const novaLista = diasSemanaSelecionados.filter((item) => item !== dia);
+
+      if (novaLista.length === 0) {
+        mostrarToast("Selecione pelo menos um dia da semana.", "info");
+        return;
+      }
+
+      setDiasSemanaSelecionados(novaLista);
+      return;
+    }
+
+    const novaLista = [...diasSemanaSelecionados, dia].sort((a, b) => a - b);
+    setDiasSemanaSelecionados(novaLista);
+  }
+
+  function selecionarRepeticao(tipo: TipoRepeticao) {
+    setRepeticao(tipo);
+
+    if (tipo === "semanal" && diasSemanaSelecionados.length === 0) {
+      setDiasSemanaSelecionados([data.getDay()]);
+    }
+  }
+
   function calcularDataNotificacao(dataAtividade: Date, minutosAntes: number) {
     const novaData = new Date(dataAtividade);
     novaData.setMinutes(novaData.getMinutes() - minutosAntes);
@@ -204,6 +310,11 @@ export default function EditarAtividade() {
   }
 
   async function salvarEdicao() {
+    if (!atividadeOriginal) {
+      mostrarToast("Atividade original não encontrada.", "error");
+      return;
+    }
+
     if (!titulo.trim()) {
       mostrarToast("Preencha o título da atividade.", "error");
       return;
@@ -214,8 +325,13 @@ export default function EditarAtividade() {
       return;
     }
 
+    if (repeticao === "semanal" && diasSemanaSelecionados.length === 0) {
+      mostrarToast("Selecione pelo menos um dia da semana.", "error");
+      return;
+    }
+
     try {
-      const dados = await AsyncStorage.getItem("@orby:atividades");
+      const dados = await AsyncStorage.getItem(ATIVIDADES_KEY);
       const lista: Atividade[] = dados ? JSON.parse(dados) : [];
 
       await cancelarNotificacoesAntigas();
@@ -268,32 +384,47 @@ export default function EditarAtividade() {
       const primeiroLembrete =
         lembretesValidosOrdenados[0] || lembretesOrdenados[0];
 
+      const atividadeAtualizada: Atividade = {
+        ...atividadeOriginal,
+
+        titulo: titulo.trim(),
+        categoria: categoria.trim() || "Sem categoria",
+        data: data.toISOString(),
+
+        lembrete: lembretesOrdenados.map((item) => item.label).join(", "),
+        minutosAntes: primeiroLembrete.minutos,
+
+        lembretes: lembretesOrdenados,
+        notificationIds,
+
+        concluida,
+
+        repeticao,
+        diasSemana: repeticao === "semanal" ? diasSemanaSelecionados : [],
+        diaSemana:
+          repeticao === "semanal" && diasSemanaSelecionados.length === 1
+            ? diasSemanaSelecionados[0]
+            : null,
+        horarioLimite:
+          repeticao === "semanal" ? obterHorarioFormatado(data) : undefined,
+        atividadeRecorrente: repeticao === "semanal",
+        atividadeOrigemId:
+          repeticao === "semanal"
+            ? atividadeOriginal.atividadeOrigemId || atividadeOriginal.id
+            : undefined,
+      };
+
       const novaLista = lista.map((item) =>
-        item.id === id
-          ? {
-              ...item,
-              titulo: titulo.trim(),
-              categoria: categoria.trim() || "Sem categoria",
-              data: data.toISOString(),
-
-              // Campos antigos mantidos para compatibilidade:
-              lembrete: lembretesOrdenados.map((item) => item.label).join(", "),
-              minutosAntes: primeiroLembrete.minutos,
-
-              // Campos novos:
-              lembretes: lembretesOrdenados,
-              notificationIds,
-
-              concluida,
-            }
-          : item
+        item.id === id ? atividadeAtualizada : item
       );
 
-      await AsyncStorage.setItem("@orby:atividades", JSON.stringify(novaLista));
+      await AsyncStorage.setItem(ATIVIDADES_KEY, JSON.stringify(novaLista));
 
       mostrarToast(
         concluida
           ? "Atividade atualizada sem novos lembretes."
+          : repeticao === "semanal"
+          ? `Atividade recorrente atualizada: ${diasSelecionadosTexto()}.`
           : `Atividade atualizada com ${notificationIds.length} lembrete(s)!`,
         "success"
       );
@@ -352,7 +483,7 @@ export default function EditarAtividade() {
         <Text style={styles.title}>Editar Atividade</Text>
 
         <Text style={styles.subtitle}>
-          Atualize as informações da sua tarefa e reagende seus lembretes.
+          Atualize as informações da sua tarefa, lembretes e repetição semanal.
         </Text>
 
         <TextInput
@@ -382,13 +513,7 @@ export default function EditarAtividade() {
           style={styles.inputButton}
           onPress={() => setMostrarHora(true)}
         >
-          <Text style={styles.text}>
-            ⏰{" "}
-            {data.toLocaleTimeString("pt-BR", {
-              hour: "2-digit",
-              minute: "2-digit",
-            })}
-          </Text>
+          <Text style={styles.text}>⏰ {obterHorarioFormatado(data)}</Text>
         </TouchableOpacity>
 
         {mostrarData && (
@@ -419,6 +544,90 @@ export default function EditarAtividade() {
               }
             }}
           />
+        )}
+
+        <Text style={styles.label}>Repetição</Text>
+
+        <Text style={styles.helperText}>
+          Mantenha como semanal para tarefas que se repetem em um ou mais dias
+          da semana.
+        </Text>
+
+        <View style={styles.repeatContainer}>
+          <TouchableOpacity
+            style={[
+              styles.repeatButton,
+              repeticao === "nenhuma" && styles.repeatSelected,
+            ]}
+            onPress={() => selecionarRepeticao("nenhuma")}
+          >
+            <Text
+              style={[
+                styles.repeatText,
+                repeticao === "nenhuma" && styles.repeatTextSelected,
+              ]}
+            >
+              Nenhuma
+            </Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={[
+              styles.repeatButton,
+              repeticao === "semanal" && styles.repeatSelected,
+            ]}
+            onPress={() => selecionarRepeticao("semanal")}
+          >
+            <Text
+              style={[
+                styles.repeatText,
+                repeticao === "semanal" && styles.repeatTextSelected,
+              ]}
+            >
+              Semanal
+            </Text>
+          </TouchableOpacity>
+        </View>
+
+        {repeticao === "semanal" && (
+          <View style={styles.weekCard}>
+            <Text style={styles.weekTitle}>Repetir toda semana em:</Text>
+
+            <View style={styles.weekDaysContainer}>
+              {diasSemana.map((dia) => {
+                const selecionado = diasSemanaSelecionados.includes(dia.valor);
+
+                return (
+                  <TouchableOpacity
+                    key={dia.valor}
+                    style={[
+                      styles.weekDayButton,
+                      selecionado && styles.weekDaySelected,
+                    ]}
+                    onPress={() => alternarDiaSemana(dia.valor)}
+                  >
+                    <Text
+                      style={[
+                        styles.weekDayText,
+                        selecionado && styles.weekDayTextSelected,
+                      ]}
+                    >
+                      {selecionado ? "✅ " : ""}
+                      {dia.label}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+
+            <Text style={styles.weekHint}>
+              Dias selecionados: {diasSelecionadosTexto()}
+            </Text>
+
+            <Text style={styles.weekHint}>
+              Horário limite: {obterHorarioFormatado(data)}
+            </Text>
+          </View>
         )}
 
         <Text style={styles.label}>Quando deseja ser notificado?</Text>
@@ -455,9 +664,26 @@ export default function EditarAtividade() {
         </View>
 
         <View style={styles.previewCard}>
-          <Text style={styles.previewTitle}>Lembretes selecionados</Text>
+          <Text style={styles.previewTitle}>Prévia da edição</Text>
 
           <Text style={styles.previewText}>
+            {titulo.trim() ? titulo.trim() : "Sem título"}
+          </Text>
+
+          <Text style={styles.previewText}>
+            Data: {data.toLocaleDateString("pt-BR")} às{" "}
+            {obterHorarioFormatado(data)}
+          </Text>
+
+          <Text style={styles.previewText}>
+            Repetição:{" "}
+            {repeticao === "semanal"
+              ? `Toda semana em ${diasSelecionadosTexto()}`
+              : "Não repetir"}
+          </Text>
+
+          <Text style={styles.previewText}>
+            Lembretes:{" "}
             {lembretesSelecionados.length === 0
               ? "Nenhum lembrete selecionado."
               : lembretesSelecionados.map((item) => item.label).join(", ")}
@@ -588,6 +814,90 @@ const styles = StyleSheet.create({
     color: "#94A3B8",
     fontSize: 14,
     marginBottom: 16,
+    lineHeight: 20,
+  },
+
+  repeatContainer: {
+    flexDirection: "row",
+    gap: 12,
+    marginBottom: 18,
+  },
+
+  repeatButton: {
+    flex: 1,
+    backgroundColor: "#1E293B",
+    borderWidth: 1,
+    borderColor: "#334155",
+    borderRadius: 18,
+    paddingVertical: 15,
+    alignItems: "center",
+  },
+
+  repeatSelected: {
+    backgroundColor: "#38BDF8",
+    borderColor: "#38BDF8",
+  },
+
+  repeatText: {
+    color: "#CBD5E1",
+    fontSize: 15,
+    fontWeight: "bold",
+  },
+
+  repeatTextSelected: {
+    color: "#0F172A",
+  },
+
+  weekCard: {
+    backgroundColor: "#1E293B",
+    borderWidth: 1,
+    borderColor: "#334155",
+    borderRadius: 18,
+    padding: 16,
+    marginBottom: 20,
+  },
+
+  weekTitle: {
+    color: "#FFFFFF",
+    fontSize: 15,
+    fontWeight: "bold",
+    marginBottom: 12,
+  },
+
+  weekDaysContainer: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 10,
+    marginBottom: 12,
+  },
+
+  weekDayButton: {
+    backgroundColor: "#0F172A",
+    borderWidth: 1,
+    borderColor: "#334155",
+    borderRadius: 14,
+    paddingVertical: 11,
+    paddingHorizontal: 13,
+  },
+
+  weekDaySelected: {
+    backgroundColor: "#22C55E",
+    borderColor: "#22C55E",
+  },
+
+  weekDayText: {
+    color: "#CBD5E1",
+    fontWeight: "bold",
+  },
+
+  weekDayTextSelected: {
+    color: "#052E16",
+  },
+
+  weekHint: {
+    color: "#94A3B8",
+    fontSize: 13,
+    marginTop: 4,
   },
 
   optionsContainer: {
@@ -634,12 +944,13 @@ const styles = StyleSheet.create({
     color: "#FFFFFF",
     fontSize: 15,
     fontWeight: "bold",
-    marginBottom: 6,
+    marginBottom: 8,
   },
 
   previewText: {
     color: "#94A3B8",
-    lineHeight: 20,
+    lineHeight: 21,
+    marginBottom: 4,
   },
 
   statusButton: {

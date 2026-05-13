@@ -15,6 +15,8 @@ import * as Clipboard from "expo-clipboard";
 import { SafeAreaView } from "react-native-safe-area-context";
 import ToastMessage from "../components/ToastMessage";
 
+type TipoRepeticao = "nenhuma" | "semanal";
+
 type Atividade = {
   id: string;
   titulo: string;
@@ -28,15 +30,32 @@ type Atividade = {
   }[];
   notificationIds?: string[];
   concluida: boolean;
+
+  repeticao?: TipoRepeticao;
+  diasSemana?: number[];
+  diaSemana?: number | null;
+  horarioLimite?: string;
+  atividadeRecorrente?: boolean;
+  atividadeOrigemId?: string;
 };
+
+type StatusReceita = "realizada" | "parcial";
+type TipoTransacao = "entrada" | "gasto" | "receita_parcial";
 
 type Transacao = {
   id: string;
-  tipo: "entrada" | "gasto";
+  tipo: TipoTransacao;
   descricao: string;
   categoria: string;
   valor: number;
   data: string;
+  origem?:
+    | "manual"
+    | "calculadora"
+    | "rendimento_diario"
+    | "resgate_investimento"
+    | "investimento";
+  status?: StatusReceita;
 };
 
 type Habito = {
@@ -68,7 +87,7 @@ type ToastType = "success" | "error" | "info" | "expense";
 
 type BackupOrby = {
   app: "Orby";
-  version: string;
+  version: "1.1.0";
   createdAt: string;
   data: {
     atividades: Atividade[];
@@ -77,6 +96,11 @@ type BackupOrby = {
     investimentos: Investimento[];
   };
 };
+
+const ATIVIDADES_KEY = "@orby:atividades";
+const FINANCAS_KEY = "@orby:financas";
+const HABITOS_KEY = "@orby:habitos";
+const INVESTIMENTOS_KEY = "@orby:investimentos";
 
 export default function Perfil() {
   const router = useRouter();
@@ -102,12 +126,10 @@ export default function Perfil() {
 
   async function carregarDados() {
     try {
-      const dadosAtividades = await AsyncStorage.getItem("@orby:atividades");
-      const dadosFinancas = await AsyncStorage.getItem("@orby:financas");
-      const dadosHabitos = await AsyncStorage.getItem("@orby:habitos");
-      const dadosInvestimentos = await AsyncStorage.getItem(
-        "@orby:investimentos"
-      );
+      const dadosAtividades = await AsyncStorage.getItem(ATIVIDADES_KEY);
+      const dadosFinancas = await AsyncStorage.getItem(FINANCAS_KEY);
+      const dadosHabitos = await AsyncStorage.getItem(HABITOS_KEY);
+      const dadosInvestimentos = await AsyncStorage.getItem(INVESTIMENTOS_KEY);
 
       const listaAtividades = dadosAtividades
         ? JSON.parse(dadosAtividades)
@@ -144,17 +166,53 @@ export default function Perfil() {
   );
 
   function normalizarAtividadesImportadas(lista: Atividade[]) {
-    return lista.map((item) => ({
-      ...item,
-      notificationIds: [],
-    }));
+    return lista.map((item) => {
+      const atividadeRecorrente =
+        item.atividadeRecorrente === true || item.repeticao === "semanal";
+
+      const diasSemanaNormalizados =
+        item.diasSemana && item.diasSemana.length > 0
+          ? item.diasSemana
+          : typeof item.diaSemana === "number"
+          ? [item.diaSemana]
+          : [];
+
+      return {
+        ...item,
+        notificationIds: [],
+        repeticao: atividadeRecorrente ? "semanal" : "nenhuma",
+        diasSemana: atividadeRecorrente ? diasSemanaNormalizados : [],
+        diaSemana:
+          atividadeRecorrente && diasSemanaNormalizados.length === 1
+            ? diasSemanaNormalizados[0]
+            : null,
+        atividadeRecorrente,
+        horarioLimite: item.horarioLimite,
+        atividadeOrigemId: item.atividadeOrigemId,
+      };
+    });
+  }
+
+  function normalizarFinancasImportadas(lista: Transacao[]) {
+    return lista.map((item) => {
+      const receitaParcial =
+        item.tipo === "receita_parcial" || item.status === "parcial";
+
+      return {
+        ...item,
+        tipo: receitaParcial ? ("receita_parcial" as const) : item.tipo,
+        status: receitaParcial
+          ? ("parcial" as const)
+          : item.status || ("realizada" as const),
+      };
+    });
   }
 
   async function exportarBackup() {
     try {
       const backup: BackupOrby = {
         app: "Orby",
-        version: "1.0.0",
+        version: "1.1.0",
         createdAt: new Date().toISOString(),
         data: {
           atividades,
@@ -198,7 +256,7 @@ export default function Perfil() {
 
     Alert.alert(
       "Importar backup",
-      "Isso substituirá os dados atuais do Orby. As notificações antigas não serão reagendadas automaticamente. Deseja continuar?",
+      "Isso substituirá os dados atuais do Orby. As notificações antigas serão canceladas e não serão reagendadas automaticamente. Deseja continuar?",
       [
         {
           text: "Cancelar",
@@ -227,7 +285,7 @@ export default function Perfil() {
         : [];
 
       const financasImportadas = Array.isArray(backup.data.financas)
-        ? backup.data.financas
+        ? normalizarFinancasImportadas(backup.data.financas)
         : [];
 
       const habitosImportados = Array.isArray(backup.data.habitos)
@@ -241,22 +299,22 @@ export default function Perfil() {
       await Notifications.cancelAllScheduledNotificationsAsync();
 
       await AsyncStorage.setItem(
-        "@orby:atividades",
+        ATIVIDADES_KEY,
         JSON.stringify(atividadesImportadas)
       );
 
       await AsyncStorage.setItem(
-        "@orby:financas",
+        FINANCAS_KEY,
         JSON.stringify(financasImportadas)
       );
 
       await AsyncStorage.setItem(
-        "@orby:habitos",
+        HABITOS_KEY,
         JSON.stringify(habitosImportados)
       );
 
       await AsyncStorage.setItem(
-        "@orby:investimentos",
+        INVESTIMENTOS_KEY,
         JSON.stringify(investimentosImportados)
       );
 
@@ -285,7 +343,7 @@ export default function Perfil() {
           onPress: async () => {
             try {
               await Notifications.cancelAllScheduledNotificationsAsync();
-              await AsyncStorage.removeItem("@orby:atividades");
+              await AsyncStorage.removeItem(ATIVIDADES_KEY);
               await carregarDados();
 
               mostrarToast("Todas as atividades foram apagadas.", "success");
@@ -302,7 +360,7 @@ export default function Perfil() {
   async function limparFinancas() {
     Alert.alert(
       "Limpar finanças",
-      "Deseja apagar todo o histórico financeiro?",
+      "Deseja apagar todo o histórico financeiro, incluindo receitas parciais?",
       [
         {
           text: "Cancelar",
@@ -313,7 +371,7 @@ export default function Perfil() {
           style: "destructive",
           onPress: async () => {
             try {
-              await AsyncStorage.removeItem("@orby:financas");
+              await AsyncStorage.removeItem(FINANCAS_KEY);
               await carregarDados();
 
               mostrarToast("Todas as transações foram apagadas.", "success");
@@ -338,7 +396,7 @@ export default function Perfil() {
         style: "destructive",
         onPress: async () => {
           try {
-            await AsyncStorage.removeItem("@orby:habitos");
+            await AsyncStorage.removeItem(HABITOS_KEY);
             await carregarDados();
 
             mostrarToast("Todos os hábitos foram apagados.", "success");
@@ -365,7 +423,7 @@ export default function Perfil() {
           style: "destructive",
           onPress: async () => {
             try {
-              await AsyncStorage.removeItem("@orby:investimentos");
+              await AsyncStorage.removeItem(INVESTIMENTOS_KEY);
               await carregarDados();
 
               mostrarToast("Todos os investimentos foram apagados.", "success");
@@ -422,10 +480,10 @@ export default function Perfil() {
           onPress: async () => {
             try {
               await Notifications.cancelAllScheduledNotificationsAsync();
-              await AsyncStorage.removeItem("@orby:atividades");
-              await AsyncStorage.removeItem("@orby:financas");
-              await AsyncStorage.removeItem("@orby:habitos");
-              await AsyncStorage.removeItem("@orby:investimentos");
+              await AsyncStorage.removeItem(ATIVIDADES_KEY);
+              await AsyncStorage.removeItem(FINANCAS_KEY);
+              await AsyncStorage.removeItem(HABITOS_KEY);
+              await AsyncStorage.removeItem(INVESTIMENTOS_KEY);
               await carregarDados();
 
               mostrarToast("O Orby foi resetado com sucesso.", "success");
@@ -438,6 +496,14 @@ export default function Perfil() {
       ]
     );
   }
+
+  const atividadesRecorrentes = atividades.filter(
+    (item) => item.atividadeRecorrente
+  ).length;
+
+  const receitasParciais = transacoes.filter(
+    (item) => item.tipo === "receita_parcial" || item.status === "parcial"
+  ).length;
 
   return (
     <SafeAreaView style={styles.safeArea}>
@@ -467,14 +533,49 @@ export default function Perfil() {
           Gerencie backup, notificações e dados salvos no Orby.
         </Text>
 
+        <Text style={styles.sectionTitle}>Resumo dos dados</Text>
+
+        <View style={styles.summaryGrid}>
+          <View style={styles.summaryCard}>
+            <Text style={styles.summaryNumber}>{atividades.length}</Text>
+            <Text style={styles.summaryLabel}>Atividades</Text>
+          </View>
+
+          <View style={styles.summaryCard}>
+            <Text style={styles.summaryNumber}>{atividadesRecorrentes}</Text>
+            <Text style={styles.summaryLabel}>Recorrentes</Text>
+          </View>
+
+          <View style={styles.summaryCard}>
+            <Text style={styles.summaryNumber}>{transacoes.length}</Text>
+            <Text style={styles.summaryLabel}>Finanças</Text>
+          </View>
+
+          <View style={styles.summaryCard}>
+            <Text style={styles.summaryNumber}>{receitasParciais}</Text>
+            <Text style={styles.summaryLabel}>Parciais</Text>
+          </View>
+
+          <View style={styles.summaryCard}>
+            <Text style={styles.summaryNumber}>{habitos.length}</Text>
+            <Text style={styles.summaryLabel}>Hábitos</Text>
+          </View>
+
+          <View style={styles.summaryCard}>
+            <Text style={styles.summaryNumber}>{investimentos.length}</Text>
+            <Text style={styles.summaryLabel}>Investimentos</Text>
+          </View>
+        </View>
+
         <Text style={styles.sectionTitle}>Backup</Text>
 
         <View style={styles.card}>
           <Text style={styles.cardTitle}>Exportar backup</Text>
 
           <Text style={styles.cardText}>
-            Gere um backup com atividades, finanças, hábitos e investimentos.
-            Depois, copie o texto e guarde em um local seguro.
+            Gere um backup com atividades, recorrências, finanças, receitas
+            parciais, hábitos e investimentos. Depois, copie o texto e guarde em
+            um local seguro.
           </Text>
 
           <TouchableOpacity
@@ -511,6 +612,7 @@ export default function Perfil() {
 
           <Text style={styles.cardText}>
             Cole aqui um backup gerado pelo Orby para restaurar seus dados.
+            Atividades recorrentes e receitas parciais serão preservadas.
           </Text>
 
           <TextInput
@@ -594,10 +696,10 @@ export default function Perfil() {
 
           <Text style={styles.infoText}>
             Orby é seu app de organização pessoal para atividades, lembretes,
-            hábitos, finanças e investimentos.
+            hábitos, finanças, receitas parciais e investimentos.
           </Text>
 
-          <Text style={styles.versionText}>Versão 1.0.0</Text>
+          <Text style={styles.versionText}>Versão 1.1.0</Text>
         </View>
 
         <View style={styles.bottomSpace} />
@@ -659,6 +761,35 @@ const styles = StyleSheet.create({
     fontSize: 20,
     fontWeight: "bold",
     marginBottom: 14,
+  },
+
+  summaryGrid: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 10,
+    marginBottom: 24,
+  },
+
+  summaryCard: {
+    width: "31%",
+    backgroundColor: "#1E293B",
+    borderWidth: 1,
+    borderColor: "#334155",
+    borderRadius: 16,
+    padding: 14,
+    minHeight: 78,
+  },
+
+  summaryNumber: {
+    color: "#38BDF8",
+    fontSize: 24,
+    fontWeight: "bold",
+  },
+
+  summaryLabel: {
+    color: "#CBD5E1",
+    fontSize: 12,
+    marginTop: 4,
   },
 
   card: {

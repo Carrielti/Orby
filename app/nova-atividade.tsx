@@ -19,6 +19,13 @@ type OpcaoLembrete = {
   minutos: number;
 };
 
+type TipoRepeticao = "nenhuma" | "semanal";
+
+type DiaSemana = {
+  label: string;
+  valor: number;
+};
+
 type ToastType = "success" | "error" | "info" | "expense";
 
 export default function NovaAtividade() {
@@ -30,6 +37,11 @@ export default function NovaAtividade() {
   const [data, setData] = useState(new Date());
   const [mostrarData, setMostrarData] = useState(false);
   const [mostrarHora, setMostrarHora] = useState(false);
+
+  const [repeticao, setRepeticao] = useState<TipoRepeticao>("nenhuma");
+  const [diasSemanaSelecionados, setDiasSemanaSelecionados] = useState<
+    number[]
+  >([new Date().getDay()]);
 
   const [toastVisible, setToastVisible] = useState(false);
   const [toastMessage, setToastMessage] = useState("");
@@ -45,6 +57,16 @@ export default function NovaAtividade() {
     { label: "2 horas", minutos: 120 },
     { label: "1 dia", minutos: 1440 },
     { label: "2 dias", minutos: 2880 },
+  ];
+
+  const diasSemana: DiaSemana[] = [
+    { label: "Dom", valor: 0 },
+    { label: "Seg", valor: 1 },
+    { label: "Ter", valor: 2 },
+    { label: "Qua", valor: 3 },
+    { label: "Qui", valor: 4 },
+    { label: "Sex", valor: 5 },
+    { label: "Sáb", valor: 6 },
   ];
 
   const [lembretesSelecionados, setLembretesSelecionados] = useState<
@@ -70,12 +92,12 @@ export default function NovaAtividade() {
 
   function alternarLembrete(opcao: OpcaoLembrete) {
     const jaSelecionado = lembretesSelecionados.some(
-      (item) => item.minutos === opcao.minutos
+      (item) => item.minutos === opcao.minutos,
     );
 
     if (jaSelecionado) {
       const novaLista = lembretesSelecionados.filter(
-        (item) => item.minutos !== opcao.minutos
+        (item) => item.minutos !== opcao.minutos,
       );
 
       setLembretesSelecionados(novaLista);
@@ -83,6 +105,25 @@ export default function NovaAtividade() {
     }
 
     setLembretesSelecionados([...lembretesSelecionados, opcao]);
+  }
+
+  function alternarDiaSemana(dia: number) {
+    const jaSelecionado = diasSemanaSelecionados.includes(dia);
+
+    if (jaSelecionado) {
+      const novaLista = diasSemanaSelecionados.filter((item) => item !== dia);
+
+      if (novaLista.length === 0) {
+        mostrarToast("Selecione pelo menos um dia da semana.", "info");
+        return;
+      }
+
+      setDiasSemanaSelecionados(novaLista);
+      return;
+    }
+
+    const novaLista = [...diasSemanaSelecionados, dia].sort((a, b) => a - b);
+    setDiasSemanaSelecionados(novaLista);
   }
 
   function calcularDataNotificacao(dataAtividade: Date, minutosAntes: number) {
@@ -94,7 +135,7 @@ export default function NovaAtividade() {
   async function agendarNotificacao(
     tituloAtividade: string,
     dataNotificacao: Date,
-    labelLembrete: string
+    labelLembrete: string,
   ) {
     console.log("Notificação agendada para:", dataNotificacao);
 
@@ -114,6 +155,40 @@ export default function NovaAtividade() {
     return notificationId;
   }
 
+  function obterNomeDiaSemana(valor: number) {
+    const dia = diasSemana.find((item) => item.valor === valor);
+    return dia ? dia.label : "Dia";
+  }
+
+  function obterHorarioFormatado(dataAtual: Date) {
+    return dataAtual.toLocaleTimeString("pt-BR", {
+      hour: "2-digit",
+      minute: "2-digit",
+    });
+  }
+
+  function ajustarDataParaProximoDiaSelecionado(
+    dataBase: Date,
+    diasSelecionados: number[],
+  ) {
+    const datasPossiveis = diasSelecionados.map((diaSemana) => {
+      const novaData = new Date(dataBase);
+      const diaAtual = novaData.getDay();
+
+      let diferenca = diaSemana - diaAtual;
+
+      if (diferenca < 0) {
+        diferenca += 7;
+      }
+
+      novaData.setDate(novaData.getDate() + diferenca);
+
+      return novaData;
+    });
+
+    return datasPossiveis.sort((a, b) => a.getTime() - b.getTime())[0];
+  }
+
   async function salvarAtividade() {
     if (!titulo.trim()) {
       mostrarToast("Preencha o título da atividade.", "error");
@@ -125,22 +200,33 @@ export default function NovaAtividade() {
       return;
     }
 
+    if (repeticao === "semanal" && diasSemanaSelecionados.length === 0) {
+      mostrarToast("Selecione pelo menos um dia da semana.", "error");
+      return;
+    }
+
     const permissaoConcedida = await pedirPermissao();
 
     if (!permissaoConcedida) {
       return;
     }
 
+    const dataFinal =
+      repeticao === "semanal"
+        ? ajustarDataParaProximoDiaSelecionado(data, diasSemanaSelecionados)
+        : data;
+
     const lembretesValidos = lembretesSelecionados.filter((lembrete) => {
-      const dataNotificacao = calcularDataNotificacao(data, lembrete.minutos);
+      const dataNotificacao = calcularDataNotificacao(
+        dataFinal,
+        lembrete.minutos,
+      );
+
       return dataNotificacao > new Date();
     });
 
     if (lembretesValidos.length === 0) {
-      mostrarToast(
-        "Todos os horários de notificação já passaram.",
-        "error"
-      );
+      mostrarToast("Todos os horários de notificação já passaram.", "error");
       return;
     }
 
@@ -148,19 +234,22 @@ export default function NovaAtividade() {
       const notificationIds: string[] = [];
 
       for (const lembrete of lembretesValidos) {
-        const dataNotificacao = calcularDataNotificacao(data, lembrete.minutos);
+        const dataNotificacao = calcularDataNotificacao(
+          dataFinal,
+          lembrete.minutos,
+        );
 
         const idNotificacao = await agendarNotificacao(
           titulo.trim(),
           dataNotificacao,
-          lembrete.label
+          lembrete.label,
         );
 
         notificationIds.push(idNotificacao);
       }
 
       const lembretesOrdenados = [...lembretesValidos].sort(
-        (a, b) => b.minutos - a.minutos
+        (a, b) => b.minutos - a.minutos,
       );
 
       const primeiroLembrete = lembretesOrdenados[0];
@@ -169,7 +258,7 @@ export default function NovaAtividade() {
         id: Date.now().toString(),
         titulo: titulo.trim(),
         categoria: categoria.trim() || "Sem categoria",
-        data: data.toISOString(),
+        data: dataFinal.toISOString(),
 
         lembrete: lembretesOrdenados.map((item) => item.label).join(", "),
         minutosAntes: primeiroLembrete.minutos,
@@ -178,6 +267,15 @@ export default function NovaAtividade() {
         notificationIds,
 
         concluida: false,
+
+        repeticao,
+        diasSemana: repeticao === "semanal" ? diasSemanaSelecionados : [],
+        diaSemana:
+          repeticao === "semanal" && diasSemanaSelecionados.length === 1
+            ? diasSemanaSelecionados[0]
+            : null,
+        horarioLimite: obterHorarioFormatado(dataFinal),
+        atividadeRecorrente: repeticao !== "nenhuma",
       };
 
       const atividadesSalvas = await AsyncStorage.getItem("@orby:atividades");
@@ -187,12 +285,16 @@ export default function NovaAtividade() {
 
       await AsyncStorage.setItem(
         "@orby:atividades",
-        JSON.stringify(atividades)
+        JSON.stringify(atividades),
       );
 
       mostrarToast(
-        `Atividade salva com ${notificationIds.length} lembrete(s)!`,
-        "success"
+        repeticao === "semanal"
+          ? `Atividade semanal salva para: ${diasSemanaSelecionados
+              .map((dia) => obterNomeDiaSemana(dia))
+              .join(", ")}.`
+          : `Atividade salva com ${notificationIds.length} lembrete(s)!`,
+        "success",
       );
 
       setTimeout(() => {
@@ -224,8 +326,22 @@ export default function NovaAtividade() {
     setData(novaData);
   }
 
+  function selecionarRepeticao(tipo: TipoRepeticao) {
+    setRepeticao(tipo);
+
+    if (tipo === "semanal" && diasSemanaSelecionados.length === 0) {
+      setDiasSemanaSelecionados([data.getDay()]);
+    }
+  }
+
   function lembreteEstaSelecionado(opcao: OpcaoLembrete) {
     return lembretesSelecionados.some((item) => item.minutos === opcao.minutos);
+  }
+
+  function diasSelecionadosTexto() {
+    return diasSemanaSelecionados
+      .map((dia) => obterNomeDiaSemana(dia))
+      .join(", ");
   }
 
   return (
@@ -245,9 +361,9 @@ export default function NovaAtividade() {
       >
         <TouchableOpacity
           style={styles.backButton}
-          onPress={() => router.push("/")}
+          onPress={() => router.push("/atividades")}
         >
-          <Text style={styles.backButtonText}>← Voltar para início</Text>
+          <Text style={styles.backButtonText}>← Voltar para atividades</Text>
         </TouchableOpacity>
 
         <Text style={styles.title}>Nova Atividade</Text>
@@ -279,13 +395,7 @@ export default function NovaAtividade() {
           style={styles.inputButton}
           onPress={() => setMostrarHora(true)}
         >
-          <Text style={styles.text}>
-            ⏰{" "}
-            {data.toLocaleTimeString("pt-BR", {
-              hour: "2-digit",
-              minute: "2-digit",
-            })}
-          </Text>
+          <Text style={styles.text}>⏰ {obterHorarioFormatado(data)}</Text>
         </TouchableOpacity>
 
         {mostrarData && (
@@ -316,6 +426,90 @@ export default function NovaAtividade() {
               }
             }}
           />
+        )}
+
+        <Text style={styles.label}>Repetição</Text>
+
+        <Text style={styles.helperText}>
+          Use repetição para tarefas fixas, como entregar algo todo domingo ou
+          em vários dias da semana.
+        </Text>
+
+        <View style={styles.repeatContainer}>
+          <TouchableOpacity
+            style={[
+              styles.repeatButton,
+              repeticao === "nenhuma" && styles.repeatSelected,
+            ]}
+            onPress={() => selecionarRepeticao("nenhuma")}
+          >
+            <Text
+              style={[
+                styles.repeatText,
+                repeticao === "nenhuma" && styles.repeatTextSelected,
+              ]}
+            >
+              Nenhuma
+            </Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={[
+              styles.repeatButton,
+              repeticao === "semanal" && styles.repeatSelected,
+            ]}
+            onPress={() => selecionarRepeticao("semanal")}
+          >
+            <Text
+              style={[
+                styles.repeatText,
+                repeticao === "semanal" && styles.repeatTextSelected,
+              ]}
+            >
+              Semanal
+            </Text>
+          </TouchableOpacity>
+        </View>
+
+        {repeticao === "semanal" && (
+          <View style={styles.weekCard}>
+            <Text style={styles.weekTitle}>Repetir toda semana em:</Text>
+
+            <View style={styles.weekDaysContainer}>
+              {diasSemana.map((dia) => {
+                const selecionado = diasSemanaSelecionados.includes(dia.valor);
+
+                return (
+                  <TouchableOpacity
+                    key={dia.valor}
+                    style={[
+                      styles.weekDayButton,
+                      selecionado && styles.weekDaySelected,
+                    ]}
+                    onPress={() => alternarDiaSemana(dia.valor)}
+                  >
+                    <Text
+                      style={[
+                        styles.weekDayText,
+                        selecionado && styles.weekDayTextSelected,
+                      ]}
+                    >
+                      {selecionado ? "✅ " : ""}
+                      {dia.label}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+
+            <Text style={styles.weekHint}>
+              Dias selecionados: {diasSelecionadosTexto()}
+            </Text>
+
+            <Text style={styles.weekHint}>
+              Horário limite: {obterHorarioFormatado(data)}
+            </Text>
+          </View>
         )}
 
         <Text style={styles.label}>Quando deseja ser notificado?</Text>
@@ -352,9 +546,26 @@ export default function NovaAtividade() {
         </View>
 
         <View style={styles.previewCard}>
-          <Text style={styles.previewTitle}>Lembretes selecionados</Text>
+          <Text style={styles.previewTitle}>Prévia da atividade</Text>
 
           <Text style={styles.previewText}>
+            {titulo.trim() ? titulo.trim() : "Sem título"}
+          </Text>
+
+          <Text style={styles.previewText}>
+            Próxima data: {data.toLocaleDateString("pt-BR")} às{" "}
+            {obterHorarioFormatado(data)}
+          </Text>
+
+          <Text style={styles.previewText}>
+            Repetição:{" "}
+            {repeticao === "semanal"
+              ? `Toda semana em ${diasSelecionadosTexto()}`
+              : "Não repetir"}
+          </Text>
+
+          <Text style={styles.previewText}>
+            Lembretes:{" "}
             {lembretesSelecionados.length === 0
               ? "Nenhum lembrete selecionado."
               : lembretesSelecionados.map((item) => item.label).join(", ")}
@@ -449,6 +660,90 @@ const styles = StyleSheet.create({
     color: "#94A3B8",
     fontSize: 14,
     marginBottom: 16,
+    lineHeight: 20,
+  },
+
+  repeatContainer: {
+    flexDirection: "row",
+    gap: 12,
+    marginBottom: 18,
+  },
+
+  repeatButton: {
+    flex: 1,
+    backgroundColor: "#1E293B",
+    borderWidth: 1,
+    borderColor: "#334155",
+    borderRadius: 18,
+    paddingVertical: 15,
+    alignItems: "center",
+  },
+
+  repeatSelected: {
+    backgroundColor: "#38BDF8",
+    borderColor: "#38BDF8",
+  },
+
+  repeatText: {
+    color: "#CBD5E1",
+    fontSize: 15,
+    fontWeight: "bold",
+  },
+
+  repeatTextSelected: {
+    color: "#0F172A",
+  },
+
+  weekCard: {
+    backgroundColor: "#1E293B",
+    borderWidth: 1,
+    borderColor: "#334155",
+    borderRadius: 18,
+    padding: 16,
+    marginBottom: 20,
+  },
+
+  weekTitle: {
+    color: "#FFFFFF",
+    fontSize: 15,
+    fontWeight: "bold",
+    marginBottom: 12,
+  },
+
+  weekDaysContainer: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 10,
+    marginBottom: 12,
+  },
+
+  weekDayButton: {
+    backgroundColor: "#0F172A",
+    borderWidth: 1,
+    borderColor: "#334155",
+    borderRadius: 14,
+    paddingVertical: 11,
+    paddingHorizontal: 13,
+  },
+
+  weekDaySelected: {
+    backgroundColor: "#22C55E",
+    borderColor: "#22C55E",
+  },
+
+  weekDayText: {
+    color: "#CBD5E1",
+    fontWeight: "bold",
+  },
+
+  weekDayTextSelected: {
+    color: "#052E16",
+  },
+
+  weekHint: {
+    color: "#94A3B8",
+    fontSize: 13,
+    marginTop: 4,
   },
 
   optionsContainer: {
@@ -495,12 +790,13 @@ const styles = StyleSheet.create({
     color: "#FFFFFF",
     fontSize: 15,
     fontWeight: "bold",
-    marginBottom: 6,
+    marginBottom: 8,
   },
 
   previewText: {
     color: "#94A3B8",
-    lineHeight: 20,
+    lineHeight: 21,
+    marginBottom: 4,
   },
 
   button: {

@@ -18,24 +18,33 @@ type Lembrete = {
   minutos: number;
 };
 
+type TipoRepeticao = "nenhuma" | "semanal";
+
 type Atividade = {
   id: string;
   titulo: string;
   categoria: string;
   data: string;
 
-  // Campos antigos
   lembrete: string;
   minutosAntes: number;
 
-  // Campos novos
   lembretes?: Lembrete[];
   notificationIds?: string[];
 
   concluida: boolean;
+
+  repeticao?: TipoRepeticao;
+  diasSemana?: number[];
+  diaSemana?: number | null;
+  horarioLimite?: string;
+  atividadeRecorrente?: boolean;
+  atividadeOrigemId?: string;
 };
 
 type ToastType = "success" | "error" | "info" | "expense";
+
+const ATIVIDADES_KEY = "@orby:atividades";
 
 export default function Atividades() {
   const router = useRouter();
@@ -62,19 +71,21 @@ export default function Atividades() {
     return new Date(ano, mes - 1, dia);
   }
 
+  function ordenarAtividades(lista: Atividade[]) {
+    return [...lista].sort((a: Atividade, b: Atividade) => {
+      return (
+        criarDataAtividade(a.data).getTime() -
+        criarDataAtividade(b.data).getTime()
+      );
+    });
+  }
+
   async function carregarAtividades() {
     try {
-      const dados = await AsyncStorage.getItem("@orby:atividades");
+      const dados = await AsyncStorage.getItem(ATIVIDADES_KEY);
       const lista: Atividade[] = dados ? JSON.parse(dados) : [];
 
-      lista.sort((a: Atividade, b: Atividade) => {
-        return (
-          criarDataAtividade(a.data).getTime() -
-          criarDataAtividade(b.data).getTime()
-        );
-      });
-
-      setAtividades(lista);
+      setAtividades(ordenarAtividades(Array.isArray(lista) ? lista : []));
     } catch (error) {
       console.log("Erro ao carregar atividades:", error);
       mostrarToast("Erro ao carregar atividades.", "error");
@@ -89,8 +100,10 @@ export default function Atividades() {
 
   async function salvarLista(novaLista: Atividade[]) {
     try {
-      await AsyncStorage.setItem("@orby:atividades", JSON.stringify(novaLista));
-      setAtividades(novaLista);
+      const listaOrdenada = ordenarAtividades(novaLista);
+
+      await AsyncStorage.setItem(ATIVIDADES_KEY, JSON.stringify(listaOrdenada));
+      setAtividades(listaOrdenada);
     } catch (error) {
       console.log("Erro ao salvar atividades:", error);
       mostrarToast("Erro ao salvar atividades.", "error");
@@ -112,6 +125,182 @@ export default function Atividades() {
     }
   }
 
+  function calcularDataNotificacao(dataAtividade: Date, minutosAntes: number) {
+    const novaData = new Date(dataAtividade);
+    novaData.setMinutes(novaData.getMinutes() - minutosAntes);
+    return novaData;
+  }
+
+  async function agendarNotificacao(
+    tituloAtividade: string,
+    dataNotificacao: Date,
+    labelLembrete: string
+  ) {
+    const notificationId = await Notifications.scheduleNotificationAsync({
+      content: {
+        title: "⏰ Lembrete Orby",
+        body: `${tituloAtividade} • ${labelLembrete} antes`,
+        sound: "default",
+      },
+      trigger: {
+        type: Notifications.SchedulableTriggerInputTypes.DATE,
+        date: dataNotificacao,
+        channelId: "default",
+      },
+    });
+
+    return notificationId;
+  }
+
+  async function agendarNotificacoesParaAtividade(
+    atividade: Atividade,
+    dataAtividade: Date
+  ) {
+    const lembretesBase =
+      atividade.lembretes && atividade.lembretes.length > 0
+        ? atividade.lembretes
+        : [
+            {
+              label: atividade.lembrete || "1 min",
+              minutos: atividade.minutosAntes || 1,
+            },
+          ];
+
+    const lembretesValidos = lembretesBase.filter((lembrete) => {
+      const dataNotificacao = calcularDataNotificacao(
+        dataAtividade,
+        lembrete.minutos
+      );
+
+      return dataNotificacao > new Date();
+    });
+
+    const notificationIds: string[] = [];
+
+    for (const lembrete of lembretesValidos) {
+      const dataNotificacao = calcularDataNotificacao(
+        dataAtividade,
+        lembrete.minutos
+      );
+
+      const idNotificacao = await agendarNotificacao(
+        atividade.titulo,
+        dataNotificacao,
+        lembrete.label
+      );
+
+      notificationIds.push(idNotificacao);
+    }
+
+    return {
+      lembretesValidos,
+      notificationIds,
+    };
+  }
+
+  function obterDiasSemanaDaAtividade(item: Atividade) {
+    if (item.diasSemana && item.diasSemana.length > 0) {
+      return item.diasSemana;
+    }
+
+    if (typeof item.diaSemana === "number") {
+      return [item.diaSemana];
+    }
+
+    return [criarDataAtividade(item.data).getDay()];
+  }
+
+  function calcularProximaDataRecorrente(item: Atividade) {
+    const dataAtual = criarDataAtividade(item.data);
+    const diasSemana = obterDiasSemanaDaAtividade(item);
+
+    const datasPossiveis = diasSemana.map((diaSemana) => {
+      const novaData = new Date(dataAtual);
+      const diaAtual = novaData.getDay();
+
+      let diferenca = diaSemana - diaAtual;
+
+      if (diferenca <= 0) {
+        diferenca += 7;
+      }
+
+      novaData.setDate(novaData.getDate() + diferenca);
+
+      return novaData;
+    });
+
+    return datasPossiveis.sort((a, b) => a.getTime() - b.getTime())[0];
+  }
+
+  function atividadeJaExisteNaData(
+    lista: Atividade[],
+    atividadeBase: Atividade,
+    novaData: Date
+  ) {
+    const dataAlvo = novaData.toISOString();
+
+    return lista.some((item) => {
+      const mesmaOrigem =
+        item.atividadeOrigemId === atividadeBase.id ||
+        item.atividadeOrigemId === atividadeBase.atividadeOrigemId;
+
+      const mesmoTitulo = item.titulo === atividadeBase.titulo;
+      const mesmaData =
+        criarDataAtividade(item.data).getTime() ===
+        criarDataAtividade(dataAlvo).getTime();
+
+      return mesmaOrigem && mesmoTitulo && mesmaData;
+    });
+  }
+
+  async function criarProximaOcorrencia(item: Atividade, listaBase: Atividade[]) {
+    const proximaData = calcularProximaDataRecorrente(item);
+
+    if (atividadeJaExisteNaData(listaBase, item, proximaData)) {
+      return null;
+    }
+
+    const { lembretesValidos, notificationIds } =
+      await agendarNotificacoesParaAtividade(item, proximaData);
+
+    const lembretesOrdenados = [...lembretesValidos].sort(
+      (a, b) => b.minutos - a.minutos
+    );
+
+    const primeiroLembrete =
+      lembretesOrdenados.length > 0
+        ? lembretesOrdenados[0]
+        : {
+            label: item.lembrete || "Sem lembrete",
+            minutos: item.minutosAntes || 0,
+          };
+
+    const origemId = item.atividadeOrigemId || item.id;
+
+    const novaAtividade: Atividade = {
+      ...item,
+      id: Date.now().toString(),
+      data: proximaData.toISOString(),
+      concluida: false,
+      notificationIds,
+      lembretes:
+        lembretesOrdenados.length > 0 ? lembretesOrdenados : item.lembretes,
+      lembrete:
+        lembretesOrdenados.length > 0
+          ? lembretesOrdenados.map((lembrete) => lembrete.label).join(", ")
+          : item.lembrete,
+      minutosAntes: primeiroLembrete.minutos,
+      atividadeOrigemId: origemId,
+      atividadeRecorrente: true,
+      repeticao: item.repeticao || "semanal",
+      diasSemana: obterDiasSemanaDaAtividade(item),
+      diaSemana: null,
+      horarioLimite: item.horarioLimite,
+    };
+
+    return novaAtividade;
+  }
+
   async function alternarConclusao(id: string) {
     const atividadeSelecionada = atividades.find((item) => item.id === id);
 
@@ -126,7 +315,7 @@ export default function Atividades() {
       await cancelarNotificacoesDaAtividade(atividadeSelecionada);
     }
 
-    const novaLista = atividades.map((item) =>
+    let novaLista = atividades.map((item) =>
       item.id === id
         ? {
             ...item,
@@ -136,7 +325,33 @@ export default function Atividades() {
         : item
     );
 
+    let proximaCriada = false;
+
+    if (
+      vaiConcluir &&
+      atividadeSelecionada.atividadeRecorrente &&
+      atividadeSelecionada.repeticao === "semanal"
+    ) {
+      const proximaOcorrencia = await criarProximaOcorrencia(
+        atividadeSelecionada,
+        novaLista
+      );
+
+      if (proximaOcorrencia) {
+        novaLista = [...novaLista, proximaOcorrencia];
+        proximaCriada = true;
+      }
+    }
+
     await salvarLista(novaLista);
+
+    if (vaiConcluir && proximaCriada) {
+      mostrarToast(
+        "Atividade concluída! Próxima ocorrência criada automaticamente.",
+        "success"
+      );
+      return;
+    }
 
     mostrarToast(
       vaiConcluir
@@ -207,11 +422,32 @@ export default function Atividades() {
   }
 
   function quantidadeLembretes(item: Atividade) {
+    if (item.notificationIds && item.notificationIds.length > 0) {
+      return item.notificationIds.length;
+    }
+
     if (item.lembretes && item.lembretes.length > 0) {
       return item.lembretes.length;
     }
 
     return item.lembrete ? 1 : 0;
+  }
+
+  function obterNomeDiaSemana(valor: number) {
+    const dias = ["Dom", "Seg", "Ter", "Qua", "Qui", "Sex", "Sáb"];
+    return dias[valor] || "Dia";
+  }
+
+  function obterTextoRecorrencia(item: Atividade) {
+    if (!item.atividadeRecorrente || item.repeticao !== "semanal") {
+      return "";
+    }
+
+    const dias = obterDiasSemanaDaAtividade(item)
+      .map((dia) => obterNomeDiaSemana(dia))
+      .join(", ");
+
+    return `🔁 Repete semanalmente: ${dias}`;
   }
 
   function filtrarLista(lista: Atividade[]) {
@@ -239,6 +475,10 @@ export default function Atividades() {
       return lista.filter((item) => item.concluida);
     }
 
+    if (filtro === "recorrentes") {
+      return lista.filter((item) => item.atividadeRecorrente);
+    }
+
     return lista;
   }
 
@@ -257,7 +497,7 @@ export default function Atividades() {
         <View style={styles.header}>
           <Text style={styles.title}>Atividades</Text>
           <Text style={styles.subtitle}>
-            Organize seus prazos, tarefas e lembretes.
+            Organize seus prazos, tarefas, lembretes e atividades recorrentes.
           </Text>
         </View>
 
@@ -296,6 +536,7 @@ export default function Atividades() {
             { key: "hoje", label: "Hoje" },
             { key: "atrasadas", label: "Atrasadas" },
             { key: "concluidas", label: "Concluídas" },
+            { key: "recorrentes", label: "Recorrentes" },
           ].map((item) => (
             <TouchableOpacity
               key={item.key}
@@ -344,6 +585,7 @@ export default function Atividades() {
   function renderAtividade({ item }: { item: Atividade }) {
     const atrasada = estaAtrasada(item);
     const totalLembretes = quantidadeLembretes(item);
+    const textoRecorrencia = obterTextoRecorrencia(item);
 
     return (
       <View
@@ -351,6 +593,7 @@ export default function Atividades() {
           styles.card,
           item.concluida && styles.cardConcluida,
           atrasada && styles.cardAtrasada,
+          item.atividadeRecorrente && styles.cardRecorrente,
         ]}
       >
         <View style={styles.cardTop}>
@@ -388,6 +631,16 @@ export default function Atividades() {
           <Text style={styles.cardText}>
             📲 Notificações agendadas: {totalLembretes}
           </Text>
+
+          {textoRecorrencia.length > 0 && (
+            <Text style={styles.recurringText}>{textoRecorrencia}</Text>
+          )}
+
+          {item.horarioLimite && item.atividadeRecorrente && (
+            <Text style={styles.recurringText}>
+              ⏰ Horário limite: {item.horarioLimite}
+            </Text>
+          )}
         </View>
 
         {atrasada && <Text style={styles.atrasado}>⚠️ Atividade atrasada</Text>}
@@ -399,7 +652,11 @@ export default function Atividades() {
           <Text
             style={[styles.doneText, item.concluida && styles.doneTextActive]}
           >
-            {item.concluida ? "Desmarcar conclusão" : "Concluir atividade"}
+            {item.concluida
+              ? "Desmarcar conclusão"
+              : item.atividadeRecorrente
+              ? "Concluir e criar próxima"
+              : "Concluir atividade"}
           </Text>
         </TouchableOpacity>
       </View>
@@ -617,6 +874,10 @@ const styles = StyleSheet.create({
     borderColor: "#EF4444",
   },
 
+  cardRecorrente: {
+    borderColor: "#38BDF8",
+  },
+
   cardTop: {
     flexDirection: "row",
     justifyContent: "space-between",
@@ -675,6 +936,13 @@ const styles = StyleSheet.create({
     color: "#CBD5E1",
     fontSize: 14,
     lineHeight: 20,
+  },
+
+  recurringText: {
+    color: "#38BDF8",
+    fontSize: 14,
+    lineHeight: 20,
+    fontWeight: "bold",
   },
 
   atrasado: {

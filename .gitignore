@@ -48,3 +48,6 @@ local.properties
 
 .env
 .vscode/
+
+# Scripts locais
+rodar-orby.ps1

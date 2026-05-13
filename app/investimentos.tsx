@@ -31,12 +31,13 @@ type Investimento = {
 
 type Transacao = {
   id: string;
-  tipo: "entrada" | "gasto";
+  tipo: "entrada" | "gasto" | "receita_parcial";
   descricao: string;
   categoria: string;
   valor: number;
   data: string;
-  origem?: "manual" | "calculadora" | "rendimento_diario";
+  origem?: "manual" | "calculadora" | "rendimento_diario" | "investimento";
+  status?: "parcial" | "confirmada";
 };
 
 type ToastType = "success" | "error" | "info" | "expense";
@@ -51,8 +52,7 @@ export default function Investimentos() {
 
   const [nome, setNome] = useState("");
   const [valorAtual, setValorAtual] = useState("");
-  const [tipoRendimento, setTipoRendimento] =
-    useState<TipoRendimento>("fixo");
+  const [tipoRendimento, setTipoRendimento] = useState<TipoRendimento>("fixo");
 
   const [moeda, setMoeda] = useState<MoedaInvestimento>("BRL");
   const [cotacaoDolar, setCotacaoDolar] = useState("");
@@ -163,7 +163,7 @@ export default function Investimentos() {
 
   function formatarMoedaInvestimento(
     valor: number,
-    moedaAtual: MoedaInvestimento
+    moedaAtual: MoedaInvestimento,
   ) {
     if (moedaAtual === "USD") {
       return formatarMoedaUSD(valor);
@@ -181,7 +181,7 @@ export default function Investimentos() {
   function converterParaReal(
     valor: number,
     moedaAtual: MoedaInvestimento,
-    cotacao: number
+    cotacao: number,
   ) {
     if (moedaAtual === "USD") {
       return valor * cotacao;
@@ -195,7 +195,7 @@ export default function Investimentos() {
     dias: number,
     tipo: TipoRendimento,
     rendimentoFixo: number,
-    taxa: number
+    taxa: number,
   ) {
     if (dias <= 0) {
       return {
@@ -267,7 +267,7 @@ export default function Investimentos() {
   useFocusEffect(
     useCallback(() => {
       carregarInvestimentos();
-    }, [])
+    }, []),
   );
 
   function limparFormulario() {
@@ -326,7 +326,7 @@ export default function Investimentos() {
       }
 
       const investimentoExistente = investimentos.find(
-        (item) => item.id === idEditando
+        (item) => item.id === idEditando,
       );
 
       const novoInvestimento: Investimento = {
@@ -352,7 +352,7 @@ export default function Investimentos() {
 
       if (idEditando) {
         novaLista = investimentos.map((item) =>
-          item.id === idEditando ? novoInvestimento : item
+          item.id === idEditando ? novoInvestimento : item,
         );
       } else {
         novaLista = [novoInvestimento, ...investimentos];
@@ -365,7 +365,7 @@ export default function Investimentos() {
         idEditando
           ? "Investimento atualizado com sucesso!"
           : "Investimento cadastrado com sucesso!",
-        "success"
+        "success",
       );
     } catch (error) {
       console.log("Erro ao salvar investimento:", error);
@@ -380,12 +380,12 @@ export default function Investimentos() {
     setTipoRendimento(item.tipoRendimento);
     setMoeda(item.moeda);
     setCotacaoDolar(
-      item.cotacaoDolar > 0 ? formatarNumero(item.cotacaoDolar) : ""
+      item.cotacaoDolar > 0 ? formatarNumero(item.cotacaoDolar) : "",
     );
     setRendimentoDiarioFixo(
       item.rendimentoDiarioFixo > 0
         ? formatarNumero(item.rendimentoDiarioFixo)
-        : ""
+        : "",
     );
     setTaxaDiaria(item.taxaDiaria > 0 ? formatarNumero(item.taxaDiaria) : "");
     setAtivo(item.ativo);
@@ -416,7 +416,7 @@ export default function Investimentos() {
             mostrarToast("Investimento removido.", "success");
           },
         },
-      ]
+      ],
     );
   }
 
@@ -424,7 +424,7 @@ export default function Investimentos() {
     investimento: Investimento,
     valorOriginal: number,
     valorEmReal: number,
-    dias: number
+    dias: number,
   ) {
     const dados = await AsyncStorage.getItem(FINANCAS_KEY);
     const transacoes: Transacao[] = dados ? JSON.parse(dados) : [];
@@ -452,12 +452,13 @@ export default function Investimentos() {
 
     const novaTransacao: Transacao = {
       id: Date.now().toString(),
-      tipo: "entrada",
+      tipo: "receita_parcial",
       descricao,
       categoria: "Investimentos",
       valor: valorEmReal,
       data: new Date().toISOString(),
-      origem: "rendimento_diario",
+      origem: "investimento",
+      status: "parcial",
     };
 
     const novaLista = [novaTransacao, ...transacoes];
@@ -465,7 +466,7 @@ export default function Investimentos() {
     await AsyncStorage.setItem(FINANCAS_KEY, JSON.stringify(novaLista));
 
     console.log("Rendimento original:", valorOriginal);
-    console.log("Rendimento lançado em real:", valorEmReal);
+    console.log("Rendimento lançado como receita parcial:", valorEmReal);
   }
 
   async function atualizarInvestimento(item: Investimento) {
@@ -477,7 +478,7 @@ export default function Investimentos() {
 
       const diasPassados = calcularDiasPassados(
         item.ultimaAtualizacao,
-        item.tipoRendimento
+        item.tipoRendimento,
       );
 
       if (diasPassados <= 0) {
@@ -490,7 +491,7 @@ export default function Investimentos() {
         diasPassados,
         item.tipoRendimento,
         item.rendimentoDiarioFixo,
-        item.taxaDiaria
+        item.taxaDiaria,
       );
 
       if (rendimentoTotal <= 0) {
@@ -501,7 +502,7 @@ export default function Investimentos() {
       const rendimentoEmReal = converterParaReal(
         rendimentoTotal,
         item.moeda,
-        item.cotacaoDolar
+        item.cotacaoDolar,
       );
 
       const investimentoAtualizado: Investimento = {
@@ -511,23 +512,23 @@ export default function Investimentos() {
       };
 
       const novaLista = investimentos.map((investimento) =>
-        investimento.id === item.id ? investimentoAtualizado : investimento
+        investimento.id === item.id ? investimentoAtualizado : investimento,
       );
 
       await adicionarRendimentoNasFinancas(
         item,
         rendimentoTotal,
         rendimentoEmReal,
-        diasPassados
+        diasPassados,
       );
 
       await salvarListaInvestimentos(novaLista);
 
       mostrarToast(
         `${item.nome}: ${formatarMoedaBRL(
-          rendimentoEmReal
-        )} lançado em Finanças.`,
-        "success"
+          rendimentoEmReal,
+        )} lançado como receita parcial.`,
+        "success",
       );
     } catch (error) {
       console.log("Erro ao atualizar investimento:", error);
@@ -565,13 +566,13 @@ export default function Investimentos() {
     1,
     tipoRendimento,
     isNaN(rendimentoFixoNumerico) ? 0 : rendimentoFixoNumerico,
-    isNaN(taxaDiariaNumerica) ? 0 : taxaDiariaNumerica
+    isNaN(taxaDiariaNumerica) ? 0 : taxaDiariaNumerica,
   );
 
   const rendimentoSimuladoEmReal = converterParaReal(
     simulacaoFormulario.rendimentoTotal,
     moedaDaSimulacao,
-    isNaN(cotacaoDolarNumerica) ? 0 : cotacaoDolarNumerica
+    isNaN(cotacaoDolarNumerica) ? 0 : cotacaoDolarNumerica,
   );
 
   return (
@@ -619,7 +620,9 @@ export default function Investimentos() {
         {investimentos.length === 0 ? (
           <View style={styles.emptyCard}>
             <Text style={styles.emptyIcon}>📈</Text>
-            <Text style={styles.emptyTitle}>Nenhum investimento cadastrado</Text>
+            <Text style={styles.emptyTitle}>
+              Nenhum investimento cadastrado
+            </Text>
             <Text style={styles.emptyText}>
               Cadastre seu primeiro investimento abaixo.
             </Text>
@@ -628,7 +631,7 @@ export default function Investimentos() {
           investimentos.map((item) => {
             const diasPendentes = calcularDiasPassados(
               item.ultimaAtualizacao,
-              item.tipoRendimento
+              item.tipoRendimento,
             );
 
             const simulacao = calcularRendimento(
@@ -636,19 +639,19 @@ export default function Investimentos() {
               diasPendentes,
               item.tipoRendimento,
               item.rendimentoDiarioFixo,
-              item.taxaDiaria
+              item.taxaDiaria,
             );
 
             const rendimentoPendenteBRL = converterParaReal(
               simulacao.rendimentoTotal,
               item.moeda,
-              item.cotacaoDolar || 0
+              item.cotacaoDolar || 0,
             );
 
             const valorAtualBRL = converterParaReal(
               item.valorAtual,
               item.moeda,
-              item.cotacaoDolar || 0
+              item.cotacaoDolar || 0,
             );
 
             return (
@@ -686,7 +689,7 @@ export default function Investimentos() {
                       Rendimento por dia:{" "}
                       {formatarMoedaInvestimento(
                         item.rendimentoDiarioFixo,
-                        item.moeda
+                        item.moeda,
                       )}
                     </Text>
                   ) : (
@@ -878,8 +881,7 @@ export default function Investimentos() {
               </View>
 
               <Text style={styles.inputLabel}>
-                Rendimento fixo por dia{" "}
-                {moeda === "USD" ? "(US$)" : "(R$)"}
+                Rendimento fixo por dia {moeda === "USD" ? "(US$)" : "(R$)"}
               </Text>
               <TextInput
                 style={styles.input}
@@ -908,7 +910,9 @@ export default function Investimentos() {
 
           {tipoRendimento === "composto" && (
             <>
-              <Text style={styles.inputLabel}>Taxa de rendimento ao dia (%)</Text>
+              <Text style={styles.inputLabel}>
+                Taxa de rendimento ao dia (%)
+              </Text>
               <TextInput
                 style={styles.input}
                 placeholder="Ex: 0,05"
